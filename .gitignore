@@ -1,0 +1,9 @@
+.env
+.claude/
+_inspect_cache/
+models/
+*.jsonl
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
