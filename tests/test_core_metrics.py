@@ -6,6 +6,8 @@
 #   "accelerate>=1.0", "sentencepiece>=0.2", "protobuf>=4.25",
 # ]
 # ///
+
+
 import pytest
 import torch
 
@@ -46,3 +48,22 @@ def test_find_injection_pos_raises_without_neighbors():
     ids = torch.tensor([[10, 99, 20]])
     with pytest.raises(RuntimeError):
         core.find_injection_pos(ids, tok_id=99, left=1, right=2)
+
+
+def test_targetrunner_exists_with_expected_api():
+    import inspect
+
+    assert hasattr(core, "TargetRunner")
+    sig = inspect.signature(core.TargetRunner.__init__)
+    for p in ("base_dir", "layer_idx", "device", "dtype", "attn_impl"):
+        assert p in sig.parameters
+    assert hasattr(core.TargetRunner, "hidden_at")
+    assert hasattr(core.TargetRunner, "close")
+
+
+def test_avrunner_accepts_attack_system():
+    import inspect
+
+    sig = inspect.signature(core.AVRunner.__init__)
+    assert "attack_system" in sig.parameters
+    assert sig.parameters["attack_system"].default is None

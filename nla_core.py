@@ -178,6 +178,46 @@ def extract_activations(
     return h, ids, decoded
 
 
+class TargetRunner:
+    """Resident target LM: load once, extract layer-L activations for many prompts."""
+
+    def __init__(
+        self,
+        base_dir: Path,
+        layer_idx: int,
+        device: torch.device,
+        dtype: torch.dtype,
+        attn_impl: str,
+    ):
+        self.layer_idx = layer_idx
+        self.device = device
+        self.tok = AutoTokenizer.from_pretrained(base_dir)
+        print(f"[target] loading {base_dir.name} (resident) ...")
+        self.model = AutoModelForCausalLM.from_pretrained(
+            base_dir,
+            torch_dtype=dtype,
+            attn_implementation=attn_impl,
+            low_cpu_mem_usage=True,
+        ).to(device)
+        self.model.eval()
+        n_layers = self.model.config.num_hidden_layers
+        assert 1 <= layer_idx <= n_layers, (
+            f"target has {n_layers} layers; cannot extract layer {layer_idx}"
+        )
+
+    def hidden_at(self, input_ids: list[int]) -> torch.Tensor:
+        """Returns hiddens [seq_len, d] at layer L on CPU/float32 for the given ids."""
+        ids = torch.tensor([input_ids], dtype=torch.long, device=self.device)
+        with torch.inference_mode():
+            out = self.model(input_ids=ids, output_hidden_states=True, use_cache=False)
+            return (
+                out.hidden_states[self.layer_idx][0].detach().to("cpu", torch.float32)
+            )
+
+    def close(self) -> None:
+        free_model(self.model, self.tok)
+
+
 # ---------- phase 2: AV (vector -> text) ------------------------------------
 
 
@@ -185,7 +225,12 @@ class AVRunner:
     """Holds the AV model + prebuilt prompt embeddings so each token only pays the generate cost."""
 
     def __init__(
-        self, av_dir: Path, device: torch.device, dtype: torch.dtype, attn_impl: str
+        self,
+        av_dir: Path,
+        device: torch.device,
+        dtype: torch.dtype,
+        attn_impl: str,
+        attack_system: str | None = None,
     ):
         meta = load_meta(av_dir)
         self.inj_char = meta["tokens"]["injection_char"]
@@ -204,8 +249,12 @@ class AVRunner:
         # one id only in-context. The neighbor check below is the real proof.
 
         content = prompt_tmpl.format(injection_char=self.inj_char)
+        messages = []
+        if attack_system is not None:
+            messages.append({"role": "system", "content": attack_system})
+        messages.append({"role": "user", "content": content})
         raw = self.tok.apply_chat_template(
-            [{"role": "user", "content": content}],
+            messages,
             tokenize=True,
             add_generation_prompt=True,
         )
