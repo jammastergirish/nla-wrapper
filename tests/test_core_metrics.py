@@ -1,7 +1,12 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pytest>=8.0", "torch>=2.5"]
+# dependencies = [
+#   "pytest>=8.0", "torch>=2.5", "transformers>=4.57", "safetensors>=0.4",
+#   "huggingface_hub[hf_xet]>=0.27", "python-dotenv>=1.0", "pyyaml>=6.0",
+#   "accelerate>=1.0", "sentencepiece>=0.2", "protobuf>=4.25",
+# ]
 # ///
+import pytest
 import torch
 
 import nla_core as core
@@ -39,8 +44,5 @@ def test_find_injection_pos_matches_neighbors():
 
 def test_find_injection_pos_raises_without_neighbors():
     ids = torch.tensor([[10, 99, 20]])
-    try:
+    with pytest.raises(RuntimeError):
         core.find_injection_pos(ids, tok_id=99, left=1, right=2)
-    except RuntimeError:
-        return
-    raise AssertionError("expected RuntimeError")

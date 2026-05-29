@@ -41,6 +41,8 @@ import time
 from pathlib import Path
 
 import torch
+from huggingface_hub import login
+from tqdm.auto import tqdm
 
 from nla_core import (
     CONFIGS,
@@ -55,8 +57,6 @@ from nla_core import (
     metrics,
     pick_device,
 )
-from huggingface_hub import login
-from tqdm.auto import tqdm
 
 
 # ---------- glue ------------------------------------------------------------
