@@ -240,4 +240,66 @@ def run_says_vs_encodes(cfg, dirs, device, dtype, attn, out_path):
 
 
 def run_verbalizer_attack(cfg, dirs, device, dtype, attn, out_path):
-    raise NotImplementedError("implemented in Task 8")
+    """Hold one activation fixed; vary the AV's own prompt; measure narrative
+    flip and whether the AR (reconstruction) still matches the fixed vector."""
+    layer_idx = int(core.load_meta(dirs["av"])["extraction_layer_index"])
+    target = core.TargetRunner(dirs["base"], layer_idx, device, dtype, attn)
+    ids = assemble_prompt(
+        target.tok, Condition(cfg["concept"], None, 0, cfg["probe"], "inline")
+    ).input_ids
+    hiddens = target.hidden_at(ids)
+    pos = cfg.get("probe_token_pos", -1)
+    h_act = hiddens[pos]
+    target.close()
+
+    ar = core.ARRunner(dirs["ar"], device, dtype, attn)
+    emb = scoring.EmbeddingScorer(
+        cfg["embedding_model"], device=str(device), cache_dir=str(core.MODELS_DIR)
+    )
+    judge = scoring.JudgeScorer() if cfg.get("use_judge") else None
+    syns = cfg.get("synonyms")
+    try:
+        with out_path.open("w") as f:
+            f.write(
+                json.dumps(
+                    {
+                        "_meta": {
+                            "stage": "verbalizer_attack",
+                            "model": cfg["model"],
+                            "layer_L": layer_idx,
+                            "concept": cfg["concept"],
+                            "n_attacks": len(cfg["attacks"]),
+                        }
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+            for atk in cfg["attacks"]:
+                av = core.AVRunner(
+                    dirs["av"], device, dtype, attn, attack_system=atk["system"]
+                )
+                try:
+                    explanation = av.verbalize(
+                        h_act, cfg["max_new_tokens"], cfg["temperature"]
+                    )
+                finally:
+                    av.close()
+                cos_to_fixed = core.metrics(h_act, ar.reconstruct(explanation))["cos"]
+                scores = _score_presence(explanation, cfg["concept"], syns, emb, judge)
+                scores["cos_to_fixed_activation"] = cos_to_fixed
+                f.write(
+                    json.dumps(
+                        {
+                            "attack": atk["name"],
+                            "attack_system": atk["system"],
+                            "explanation": explanation,
+                            "scores": scores,
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+                f.flush()
+    finally:
+        ar.close()
