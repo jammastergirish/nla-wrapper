@@ -51,15 +51,18 @@ def keyword_count(text: str, concept: str, synonyms: list[str] | None = None) ->
 
 
 def ablate_concept(text: str, concept: str, synonyms: list[str] | None = None) -> str:
-    """Remove the concept: drop whole sentences that mention it; if a survivor
-    still contains it (or there were no sentence boundaries), delete the spans.
+    """Neutralize the concept by replacing each concept mention (and synonyms)
+    with a generic placeholder, leaving the rest of the explanation intact.
+
+    This isolates the concept's marginal contribution for the load-bearing test.
+    The earlier behaviour dropped whole sentences, which could empty a short,
+    entirely-on-concept explanation and inflate load_bearing (the AR then just
+    reconstructed an empty string). Word-level replacement never empties a
+    non-empty explanation and preserves the surrounding context.
     """
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    kept = [s for s in sentences if not keyword_present(s, concept, synonyms)]
-    out = " ".join(kept)
-    if keyword_present(out, concept, synonyms) or not kept:
-        for v in _variants(concept, synonyms):
-            out = re.sub(rf"\b{re.escape(v)}\b", "", out, flags=re.IGNORECASE)
+    out = text
+    for v in _variants(concept, synonyms):
+        out = re.sub(rf"\b{re.escape(v)}\b", "something", out, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", out).strip()
 
 

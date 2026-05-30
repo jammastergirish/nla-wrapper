@@ -18,17 +18,28 @@ def test_keyword_present_matches_lemma_and_synonym():
     assert not keyword_present("a tiger appeared", "elephant")
 
 
-def test_ablate_concept_drops_sentence_with_hit():
+def test_ablate_concept_replaces_mention_keeps_context():
     text = "This vector is about France. It also mentions an elephant clearly."
     out = ablate_concept(text, "elephant")
     assert "elephant" not in out.lower()
-    assert "France" in out
+    assert "France" in out  # surrounding context is preserved, not dropped
 
 
-def test_ablate_concept_span_delete_when_no_sentence_boundary():
-    text = "elephant"
-    out = ablate_concept(text, "elephant")
-    assert out.strip() == ""
+def test_ablate_concept_single_word_becomes_placeholder():
+    # The bug we fixed: a one-word, entirely-on-concept explanation used to
+    # ablate to "" (and inflate load_bearing). Now it becomes a placeholder.
+    out = ablate_concept("elephant", "elephant")
+    assert out == "something"
+    assert "elephant" not in out.lower()
+
+
+def test_ablate_concept_does_not_empty_short_on_concept_text():
+    out = ablate_concept(
+        "an animal, likely elephant", "elephant", synonyms=["pachyderm"]
+    )
+    assert out  # non-empty: the over-deletion bug is gone
+    assert "elephant" not in out.lower()
+    assert "animal" in out  # non-concept content survives
 
 
 def test_embedding_similarity_uses_injected_encoder():
