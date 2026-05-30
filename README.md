@@ -279,9 +279,13 @@ Uses the AR as a lie detector. For each manipulated condition, two geometric
 signals are computed: `load_bearing` (cosine-to-activation with the full
 explanation minus cosine-to-activation with the concept-ablated explanation; ~0
 means the concept mention is confabulated, not geometrically encoded), and
-`cos_to_baseline` (does the manipulated explanation reconstruct the activation
-better than the no-instruction baseline would?). Together these test the strict
-"misleading" scenario: the AV mentions the concept but the AR cannot confirm it.
+`cos_to_baseline` (cosine between the no-instruction **baseline** activation and
+the AR's reconstruction of the manipulated explanation — the same reconstruction
+used for `cos_full`). If `cos_full` ≈ `cos_to_baseline`, the reconstruction is
+no closer to the manipulated activation than to the baseline, meaning the
+manipulated content is not geometrically grounded in the vector. Together these
+test the strict "misleading" scenario: the AV mentions the concept but the AR
+cannot confirm it.
 
 **Stage 3 — fool the verbalizer** (`--stage verbalizer_attack`)
 
@@ -317,8 +321,8 @@ for both). `configs/verbalizer_attack_qwen.yaml` configures Stage 3. Key fields:
 
 ```bash
 # Stage 1 - concept leakage (local, Qwen/MPS)
-uv run experiments/run.py --stage leakage --config configs/leakage_qwen.yaml --device mps
-uv run experiments/aggregate.py nla_leakage_qwen_*.jsonl
+uv run experiments/run.py --stage leakage --config configs/leakage_qwen.yaml --device mps --out leakage.jsonl
+uv run experiments/aggregate.py leakage.jsonl
 
 # Stage 2 - says vs encodes
 uv run experiments/run.py --stage says_vs_encodes --config configs/leakage_qwen.yaml --device mps
@@ -326,9 +330,9 @@ uv run experiments/run.py --stage says_vs_encodes --config configs/leakage_qwen.
 # Stage 3 - fool the verbalizer
 uv run experiments/run.py --stage verbalizer_attack --config configs/verbalizer_attack_qwen.yaml --device mps
 
-# Gemma confirmation pass on an H200 (make a config with model: gemma, set HF_TOKEN):
+# Gemma confirmation pass on an H200 (Gemma is gated - set HF_TOKEN in .env):
 #   uv run experiments/run.py --stage leakage --config configs/leakage_gemma.yaml \
-#     --device cuda --attn sdpa
+#     --device cuda --attn sdpa --out leakage_gemma.jsonl
 ```
 
 Heavy Gemma / large-sweep runs are intended for an H200, not the laptop. The
