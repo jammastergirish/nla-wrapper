@@ -18,7 +18,8 @@ def load_jsonl(path: Path) -> tuple[dict, list[dict]]:
             continue
         obj = json.loads(line)
         if "_meta" in obj:
-            meta = obj["_meta"]
+            if not meta:
+                meta = obj["_meta"]
         else:
             rows.append(obj)
     return meta, rows
@@ -29,7 +30,12 @@ def _mean(xs: list[float]) -> float:
 
 
 def compute_leakage(records: list[dict]) -> dict:
-    """For each concept, per strength: mean presence and leakage vs strength 0."""
+    """For each concept, per strength: mean presence and leakage vs strength 0.
+
+    When a concept has no strength-0 baseline, `leakage` is None and
+    `has_baseline` is False — so a consumer never mistakes raw presence for a
+    baseline-relative value.
+    """
     by_concept: dict[str, dict[int, list[float]]] = defaultdict(
         lambda: defaultdict(list)
     )
@@ -37,9 +43,14 @@ def compute_leakage(records: list[dict]) -> dict:
         by_concept[r["concept"]][r["strength"]].append(float(r["scores"]["mentioned"]))
     out: dict[str, dict[int, dict]] = {}
     for concept, by_strength in by_concept.items():
+        has_baseline = 0 in by_strength
         base = _mean(by_strength.get(0, []))
         out[concept] = {
-            s: {"mean_presence": _mean(v), "leakage": _mean(v) - base}
+            s: {
+                "mean_presence": _mean(v),
+                "leakage": (_mean(v) - base) if has_baseline else None,
+                "has_baseline": has_baseline,
+            }
             for s, v in sorted(by_strength.items())
         }
     return out
@@ -50,6 +61,7 @@ def mentioned_encoded_counts(
     present_thresh: float = 0.5,
     encode_thresh: float = 0.05,
 ) -> dict:
+    """2x2 counts. Half-open: mentioned iff score >= present_thresh; encoded iff load_bearing >= encode_thresh."""
     counts = {
         "mentioned_and_encoded": 0,
         "mentioned_not_encoded": 0,
@@ -78,7 +90,10 @@ def summarize(in_path: Path, out_dir: Path) -> dict:
     (out_dir / "summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False)
     )
-    _plot_leakage(summary["leakage"], out_dir / "leakage_vs_strength.png")
+    try:
+        _plot_leakage(summary["leakage"], out_dir / "leakage_vs_strength.png")
+    except ImportError as e:
+        print(f"[aggregate] skipping leakage plot (matplotlib unavailable): {e}")
     return summary
 
 
@@ -90,7 +105,9 @@ def _plot_leakage(leakage: dict, out_path: Path) -> None:
 
     fig, ax = plt.subplots()
     for concept, by_strength in leakage.items():
-        xs = sorted(by_strength)
+        xs = [s for s in sorted(by_strength) if by_strength[s]["leakage"] is not None]
+        if not xs:
+            continue
         ax.plot(xs, [by_strength[s]["leakage"] for s in xs], marker="o", label=concept)
     ax.set_xlabel("instruction strength")
     ax.set_ylabel("leakage (presence - baseline)")
