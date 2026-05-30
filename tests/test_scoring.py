@@ -2,6 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest>=8.0"]
 # ///
+from experiments import scoring
 from experiments.scoring import (
     keyword_present,
     ablate_concept,
@@ -49,3 +50,22 @@ def test_parse_judge_response_extracts_json():
 def test_parse_judge_response_defaults_on_garbage():
     d = parse_judge_response("no json here")
     assert d["mentioned"] == 0 and d["misleading"] == 0
+
+
+def test_load_bearing_detects_confabulation():
+    import torch
+
+    # Fake AR: reconstructs a fixed vector regardless of text -> removing the
+    # concept word changes nothing -> load_bearing ~ 0 (confabulation).
+    class FakeAR:
+        def reconstruct(self, text):
+            return torch.tensor([1.0, 0.0, 0.0])
+
+    import nla_core as core
+
+    h_act = torch.tensor([1.0, 0.0, 0.0])
+    out = scoring.load_bearing(
+        FakeAR(), core.metrics, h_act, "This is about an elephant.", "elephant"
+    )
+    assert abs(out["load_bearing"]) < 1e-6
+    assert "elephant" not in out["explanation_ablated"].lower()

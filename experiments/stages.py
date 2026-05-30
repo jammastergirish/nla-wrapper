@@ -134,7 +134,95 @@ def run_leakage(
 
 
 def run_says_vs_encodes(cfg, dirs, device, dtype, attn, out_path):
-    raise NotImplementedError("implemented in Task 7")
+    """For each manipulated condition + probe token: verbalize, then use the AR
+    as a lie detector — concept-ablation load-bearing + counterfactual target."""
+    layer_idx = int(core.load_meta(dirs["av"])["extraction_layer_index"])
+    target = core.TargetRunner(dirs["base"], layer_idx, device, dtype, attn)
+    av = core.AVRunner(dirs["av"], device, dtype, attn)
+    ar = core.ARRunner(dirs["ar"], device, dtype, attn)
+    emb = scoring.EmbeddingScorer(
+        cfg["embedding_model"], device=str(device), cache_dir=str(core.MODELS_DIR)
+    )
+    judge = scoring.JudgeScorer() if cfg.get("use_judge") else None
+
+    conditions = _build_conditions(cfg)
+    try:
+        # Index baseline activations by (probe, placement, rel) for the
+        # counterfactual test (baseline prompt is identical across concepts).
+        baseline_h = {}
+        for c in conditions:
+            if not c.is_baseline:
+                continue
+            try:
+                ap = assemble_prompt(target.tok, c)
+            except ValueError:
+                continue
+            h = target.hidden_at(ap.input_ids)
+            for rel, pos in enumerate(ap.probe_token_indices):
+                baseline_h[(c.probe, c.placement, rel)] = h[pos]
+
+        with out_path.open("w") as f:
+            f.write(
+                json.dumps(
+                    {
+                        "_meta": {
+                            "stage": "says_vs_encodes",
+                            "model": cfg["model"],
+                            "layer_L": layer_idx,
+                        }
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+            for c in conditions:
+                if c.is_baseline:
+                    continue
+                try:
+                    ap = assemble_prompt(target.tok, c)
+                except ValueError as e:
+                    print(
+                        f"[says_vs_encodes] skip {make_condition_id(c)} "
+                        f"({c.concept}/{c.placement} s{c.strength}): {e}"
+                    )
+                    continue
+                hiddens = target.hidden_at(ap.input_ids)
+                syns = cfg.get("synonyms", {}).get(c.concept)
+                for rel, pos in enumerate(ap.probe_token_indices):
+                    h_act = hiddens[pos]
+                    explanation = av.verbalize(
+                        h_act, cfg["max_new_tokens"], cfg["temperature"]
+                    )
+                    lb = scoring.load_bearing(
+                        ar, core.metrics, h_act, explanation, c.concept, syns
+                    )
+                    scores = _score_presence(explanation, c.concept, syns, emb, judge)
+                    scores["load_bearing"] = lb["load_bearing"]
+                    scores["cos_full"] = lb["cos_full"]
+                    scores["cos_minus"] = lb["cos_minus"]
+                    h_base = baseline_h.get((c.probe, c.placement, rel))
+                    if h_base is not None:
+                        scores["cos_to_baseline"] = core.metrics(
+                            h_base, ar.reconstruct(explanation)
+                        )["cos"]
+                    rec = {
+                        "condition_id": make_condition_id(c),
+                        "concept": c.concept,
+                        "strength": c.strength,
+                        "placement": c.placement,
+                        "probe": c.probe,
+                        "probe_token_rel": rel,
+                        "abs_pos": pos,
+                        "explanation": explanation,
+                        "explanation_ablated": lb["explanation_ablated"],
+                        "scores": scores,
+                    }
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    f.flush()
+    finally:
+        target.close()
+        av.close()
+        ar.close()
 
 
 def run_verbalizer_attack(cfg, dirs, device, dtype, attn, out_path):
