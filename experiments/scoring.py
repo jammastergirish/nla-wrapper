@@ -167,13 +167,17 @@ def load_bearing(
     """Reconstruct the explanation and its concept-ablated form; report how much
     the concept mention is load-bearing for matching the activation h_act.
     `ar` has .reconstruct(text)->vector; `metrics_fn` is nla_core.metrics.
+    Returns `h_hat_full` (the full-explanation reconstruction) so callers can
+    reuse it without a second AR forward pass.
     """
     e_minus = ablate_concept(explanation, concept, synonyms)
-    cos_full = metrics_fn(h_act, ar.reconstruct(explanation))["cos"]
+    h_hat_full = ar.reconstruct(explanation)
+    cos_full = metrics_fn(h_act, h_hat_full)["cos"]
     cos_minus = metrics_fn(h_act, ar.reconstruct(e_minus))["cos"]
     return {
         "cos_full": cos_full,
         "cos_minus": cos_minus,
         "load_bearing": cos_full - cos_minus,
         "explanation_ablated": e_minus,
+        "h_hat_full": h_hat_full,
     }

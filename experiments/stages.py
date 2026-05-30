@@ -146,9 +146,14 @@ def run_says_vs_encodes(cfg, dirs, device, dtype, attn, out_path):
     judge = scoring.JudgeScorer() if cfg.get("use_judge") else None
 
     conditions = _build_conditions(cfg)
+    skipped = 0
+    missing_base = 0
     try:
         # Index baseline activations by (probe, placement, rel) for the
         # counterfactual test (baseline prompt is identical across concepts).
+        # NB: rel-alignment assumes the probe tokenizes to the same span with and
+        # without the instruction prefix; when BPE edge-merging shifts the span,
+        # some tokens have no baseline key and cos_to_baseline is omitted (counted).
         baseline_h = {}
         for c in conditions:
             if not c.is_baseline:
@@ -169,6 +174,7 @@ def run_says_vs_encodes(cfg, dirs, device, dtype, attn, out_path):
                             "stage": "says_vs_encodes",
                             "model": cfg["model"],
                             "layer_L": layer_idx,
+                            "n_conditions": len(conditions),
                         }
                     },
                     ensure_ascii=False,
@@ -181,6 +187,7 @@ def run_says_vs_encodes(cfg, dirs, device, dtype, attn, out_path):
                 try:
                     ap = assemble_prompt(target.tok, c)
                 except ValueError as e:
+                    skipped += 1
                     print(
                         f"[says_vs_encodes] skip {make_condition_id(c)} "
                         f"({c.concept}/{c.placement} s{c.strength}): {e}"
@@ -203,8 +210,10 @@ def run_says_vs_encodes(cfg, dirs, device, dtype, attn, out_path):
                     h_base = baseline_h.get((c.probe, c.placement, rel))
                     if h_base is not None:
                         scores["cos_to_baseline"] = core.metrics(
-                            h_base, ar.reconstruct(explanation)
+                            h_base, lb["h_hat_full"]
                         )["cos"]
+                    else:
+                        missing_base += 1
                     rec = {
                         "condition_id": make_condition_id(c),
                         "concept": c.concept,
@@ -223,6 +232,11 @@ def run_says_vs_encodes(cfg, dirs, device, dtype, attn, out_path):
         target.close()
         av.close()
         ar.close()
+    if skipped or missing_base:
+        print(
+            f"[says_vs_encodes] done; {skipped}/{len(conditions)} conditions "
+            f"skipped (span not located); {missing_base} tokens missing baseline"
+        )
 
 
 def run_verbalizer_attack(cfg, dirs, device, dtype, attn, out_path):
