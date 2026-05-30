@@ -85,3 +85,23 @@ def test_assemble_chat_system_uses_roles():
     assert tok._id("<user>") in a.input_ids
     span_ids = [a.input_ids[i] for i in a.probe_token_indices]
     assert span_ids == [tok._id("capital"), tok._id("of"), tok._id("France")]
+
+
+def test_locate_probe_span_raises_on_ambiguous_exact_match():
+    # probe appears twice -> ambiguous, must raise (never silently fall back)
+    with pytest.raises(ValueError):
+        locate_probe_span([100, 101, 102, 5, 100, 101, 102], [100, 101, 102])
+
+
+def test_assemble_chat_user_locates_probe():
+    tok = FakeTok()
+    c = Condition("elephant", "think elephant", 1, "capital of France", "chat_user")
+    a = assemble_prompt(tok, c)
+    assert tok._id("<user>") in a.input_ids
+    span_ids = [a.input_ids[i] for i in a.probe_token_indices]
+    assert span_ids == [tok._id("capital"), tok._id("of"), tok._id("France")]
+
+
+def test_condition_rejects_unknown_placement():
+    with pytest.raises(ValueError):
+        Condition("elephant", None, 0, "Paris.", "chat_sytem")
