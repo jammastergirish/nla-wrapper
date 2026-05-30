@@ -32,6 +32,8 @@ from experiments import stages
 
 
 def resolve_dirs(model_key: str) -> dict:
+    if model_key not in core.CONFIGS:
+        raise SystemExit(f"unknown model {model_key!r}; valid: {list(core.CONFIGS)}")
     cfg = core.CONFIGS[model_key]
     core.MODELS_DIR.mkdir(exist_ok=True)
     return {
@@ -57,6 +59,8 @@ def main() -> None:
     if token := os.environ.get("HF_TOKEN"):
         login(token=token, add_to_git_credential=False)
 
+    if not a.config.exists():
+        raise SystemExit(f"config not found: {a.config}")
     cfg = yaml.safe_load(a.config.read_text())
     dirs = resolve_dirs(cfg["model"])
     device = core.pick_device(a.device)

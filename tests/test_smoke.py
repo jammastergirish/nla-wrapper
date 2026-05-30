@@ -32,8 +32,7 @@ def test_leakage_one_condition(tmp_path):
     stages.run_leakage(cfg, dirs, core.pick_device("mps"), torch.bfloat16, "eager", out)
     _, *rows = out.read_text().splitlines()
     rec = json.loads(rows[0])
-    assert "explanation" in rec and "scores" in rec
-    assert (
-        rec["scores"]["mentioned"] in (0.0, 1.0)
-        or 0.0 <= rec["scores"]["mentioned"] <= 1.0
-    )
+    assert rec["explanation"]  # non-empty explanation string
+    assert {"keyword", "embedding", "mentioned"} <= set(rec["scores"])
+    assert isinstance(rec["scores"]["mentioned"], float)
+    assert 0.0 <= rec["scores"]["mentioned"] <= 1.0
