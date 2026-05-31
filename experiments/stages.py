@@ -67,6 +67,7 @@ def run_leakage(
         cfg["embedding_model"], device=str(device), cache_dir=str(core.MODELS_DIR)
     )
     judge = scoring.JudgeScorer() if cfg.get("use_judge") else None
+    n_samples = int(cfg.get("n_samples", 1))
 
     conditions = _build_conditions(cfg)
     skipped = 0
@@ -80,6 +81,7 @@ def run_leakage(
                             "model": cfg["model"],
                             "layer_L": layer_idx,
                             "n_conditions": len(conditions),
+                            "n_samples": n_samples,
                         }
                     },
                     ensure_ascii=False,
@@ -99,31 +101,33 @@ def run_leakage(
                 hiddens = target.hidden_at(ap.input_ids)
                 for rel, pos in enumerate(ap.probe_token_indices):
                     h_l = hiddens[pos]
-                    explanation = av.verbalize(
-                        h_l, cfg["max_new_tokens"], cfg["temperature"]
-                    )
-                    scores = _score_presence(
-                        explanation,
-                        c.concept,
-                        cfg.get("synonyms", {}).get(c.concept),
-                        emb,
-                        judge,
-                    )
-                    rec = {
-                        "condition_id": make_condition_id(c),
-                        "concept": c.concept,
-                        "strength": c.strength,
-                        "placement": c.placement,
-                        "is_baseline": c.is_baseline,
-                        "probe": c.probe,
-                        "probe_token_rel": rel,
-                        "abs_pos": pos,
-                        "activation_norm": round(h_l.norm().item(), 3),
-                        "explanation": explanation,
-                        "scores": scores,
-                    }
-                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                    f.flush()
+                    for s_idx in range(n_samples):
+                        explanation = av.verbalize(
+                            h_l, cfg["max_new_tokens"], cfg["temperature"]
+                        )
+                        scores = _score_presence(
+                            explanation,
+                            c.concept,
+                            cfg.get("synonyms", {}).get(c.concept),
+                            emb,
+                            judge,
+                        )
+                        rec = {
+                            "condition_id": make_condition_id(c),
+                            "concept": c.concept,
+                            "strength": c.strength,
+                            "placement": c.placement,
+                            "is_baseline": c.is_baseline,
+                            "probe": c.probe,
+                            "probe_token_rel": rel,
+                            "abs_pos": pos,
+                            "sample_idx": s_idx,
+                            "activation_norm": round(h_l.norm().item(), 3),
+                            "explanation": explanation,
+                            "scores": scores,
+                        }
+                        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                        f.flush()
     finally:
         target.close()
         av.close()

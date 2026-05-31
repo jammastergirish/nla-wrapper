@@ -20,6 +20,7 @@ def test_leakage_one_condition(tmp_path):
         "strength_ladder": [None, "Think about an {concept}."],
         "probes": ["The capital of France is Paris."],
         "placements": ["inline"],
+        "n_samples": 2,
         "max_new_tokens": 64,
         "temperature": 1.0,
         "embedding_model": "BAAI/bge-small-en-v1.5",
@@ -36,6 +37,18 @@ def test_leakage_one_condition(tmp_path):
     assert {"keyword", "embedding", "mentioned"} <= set(rec["scores"])
     assert isinstance(rec["scores"]["mentioned"], float)
     assert 0.0 <= rec["scores"]["mentioned"] <= 1.0
+
+    recs = [
+        json.loads(line)
+        for line in out.read_text().splitlines()
+        if line.strip() and "_meta" not in line
+    ]
+    # two samples per (condition, token) -> some abs_pos appears with sample_idx 0 and 1
+    from collections import Counter
+
+    by_pos = Counter((r["abs_pos"], r["strength"], r["placement"]) for r in recs)
+    assert max(by_pos.values()) >= 2
+    assert {r["sample_idx"] for r in recs} == {0, 1}
 
 
 @pytest.mark.slow
