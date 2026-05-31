@@ -61,7 +61,10 @@ def leakage_ci(
     ni, nb = len(instructed), len(baseline)
     point = _mean(instructed) - _mean(baseline)
     if ni == 0 or nb == 0:
-        return {"leakage": point, "lo": point, "hi": point}
+        # No null (or no instructed data) -> the difference is not estimable.
+        # Keep the CI from implying a confident positive, so a missing baseline
+        # can never read as "confirmed" (lo never exceeds 0 here).
+        return {"leakage": point, "lo": min(point, 0.0), "hi": max(point, 0.0)}
     rng = random.Random(seed)
     diffs = sorted(
         (sum(instructed[rng.randrange(ni)] for _ in range(ni)) / ni)
@@ -97,7 +100,9 @@ def confirm_leakage(
     use = (
         strengths
         if strengths is not None
-        else sorted({r["strength"] for r in records if r.get("strength", 0) >= 1})
+        else sorted(
+            {r.get("strength", 0) for r in records if r.get("strength", 0) >= 1}
+        )
     )
     per = {
         s: leakage_ci(_hits_at(records, score_key, probe_index, s), base, seed=seed)

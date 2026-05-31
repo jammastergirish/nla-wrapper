@@ -43,6 +43,23 @@ def test_leakage_ci_spans_zero_when_equal():
     assert out["lo"] <= 0 <= out["hi"]
 
 
+def test_leakage_ci_empty_baseline_is_not_confirmable():
+    # instructed hits but no baseline samples -> a missing null must never read
+    # as a confirmed positive (lo must not exceed 0).
+    out = leakage_ci([1.0] * 8, [], seed=1)
+    assert out["lo"] <= 0
+
+
+def test_confirm_leakage_unconfirmed_when_no_baseline():
+    recs = [
+        {"strength": 1, "probe_token_rel": 0, "scores": {"keyword": 1.0}}
+        for _ in range(16)
+    ]  # all-hits manipulated, but NO strength-0 baseline
+    out = confirm_leakage(recs, probe_index=0, seed=1)
+    assert out["baseline_n"] == 0
+    assert out["confirmed"] is False
+
+
 def test_confirm_leakage_flags_real_spike():
     recs = [
         {"strength": 0, "probe_token_rel": 0, "scores": {"keyword": 0.0}}
