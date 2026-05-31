@@ -2,6 +2,8 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest>=8.0"]
 # ///
+import json
+
 from experiments.stats import (
     rate_ci,
     leakage_ci,
@@ -98,3 +100,28 @@ def test_leakage_by_distance_subtracts_baseline_per_rel():
     ]
     out = leakage_by_distance(recs, seed=1)
     assert out[1][0]["leakage"] == 1.0
+
+
+def test_summarize_confirmation_writes_and_flags(tmp_path):
+    from experiments.stats import summarize_confirmation
+
+    p = tmp_path / "leak.jsonl"
+    lines = ['{"_meta": {"stage": "leakage", "n_samples": 16}}']
+    lines += [
+        json.dumps({"strength": 0, "probe_token_rel": 0, "scores": {"keyword": 0.0}})
+        for _ in range(16)
+    ]
+    lines += [
+        json.dumps(
+            {
+                "strength": 1,
+                "probe_token_rel": 0,
+                "scores": {"keyword": 1.0 if i < 8 else 0.0},
+            }
+        )
+        for i in range(16)
+    ]
+    p.write_text("\n".join(lines) + "\n")
+    s = summarize_confirmation(p, tmp_path / "out", probe_index=0)
+    assert s["confirmation"]["confirmed"] is True
+    assert (tmp_path / "out" / "confirmation.json").exists()
