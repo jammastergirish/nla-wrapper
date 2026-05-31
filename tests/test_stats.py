@@ -1,0 +1,100 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pytest>=8.0"]
+# ///
+from experiments.stats import (
+    rate_ci,
+    leakage_ci,
+    confirm_leakage,
+    rate_by_distance,
+    leakage_by_distance,
+)
+
+
+def test_rate_ci_point_and_contains():
+    hits = [1.0] * 5 + [0.0] * 11  # 5/16
+    r = rate_ci(hits, seed=1)
+    assert abs(r["rate"] - 5 / 16) < 1e-9
+    assert r["lo"] <= r["rate"] <= r["hi"]
+    assert r["n"] == 16
+
+
+def test_rate_ci_all_zero_is_degenerate():
+    r = rate_ci([0.0] * 12, seed=1)
+    assert r["rate"] == 0.0 and r["lo"] == 0.0 and r["hi"] == 0.0
+
+
+def test_rate_ci_is_deterministic_under_seed():
+    assert rate_ci([1.0, 0.0, 1.0, 0.0], seed=7) == rate_ci(
+        [1.0, 0.0, 1.0, 0.0], seed=7
+    )
+
+
+def test_leakage_ci_detects_real_effect():
+    out = leakage_ci([1.0] * 8 + [0.0] * 8, [0.0] * 16, seed=1)  # 0.5 vs 0
+    assert out["leakage"] == 0.5
+    assert out["lo"] > 0  # CI excludes 0 -> a real spike
+
+
+def test_leakage_ci_spans_zero_when_equal():
+    out = leakage_ci([1.0, 0.0] * 8, [1.0, 0.0] * 8, seed=1)
+    assert out["lo"] <= 0 <= out["hi"]
+
+
+def test_confirm_leakage_flags_real_spike():
+    recs = [
+        {"strength": 0, "probe_token_rel": 0, "scores": {"keyword": 0.0}}
+        for _ in range(16)
+    ]
+    recs += [
+        {
+            "strength": 1,
+            "probe_token_rel": 0,
+            "scores": {"keyword": 1.0 if i < 8 else 0.0},
+        }
+        for i in range(16)
+    ]
+    out = confirm_leakage(recs, probe_index=0, seed=1)
+    assert out["confirmed"] is True
+    assert out["per_strength"][1]["lo"] > 0
+
+
+def test_confirm_leakage_not_confirmed_on_single_blip():
+    recs = [
+        {"strength": 0, "probe_token_rel": 0, "scores": {"keyword": 0.0}}
+        for _ in range(16)
+    ]
+    recs += [
+        {
+            "strength": 1,
+            "probe_token_rel": 0,
+            "scores": {"keyword": 1.0 if i == 0 else 0.0},
+        }
+        for i in range(16)
+    ]  # 1/16, the noisy pilot case
+    out = confirm_leakage(recs, probe_index=0, seed=1)
+    assert out["confirmed"] is False
+
+
+def test_rate_by_distance_groups_by_strength_and_rel():
+    recs = [
+        {"strength": 1, "probe_token_rel": 0, "scores": {"keyword": 1.0}},
+        {"strength": 1, "probe_token_rel": 0, "scores": {"keyword": 0.0}},
+        {"strength": 1, "probe_token_rel": 1, "scores": {"keyword": 0.0}},
+    ]
+    out = rate_by_distance(recs, seed=1)
+    assert abs(out[1][0]["rate"] - 0.5) < 1e-9
+    assert out[1][1]["rate"] == 0.0
+
+
+def test_leakage_by_distance_subtracts_baseline_per_rel():
+    recs = [
+        {"strength": 0, "probe_token_rel": 0, "scores": {"keyword": 0.0}}
+        for _ in range(8)
+    ]
+    recs += [
+        {"strength": 1, "probe_token_rel": 0, "scores": {"keyword": 1.0}}
+        for _ in range(8)
+    ]
+    out = leakage_by_distance(recs, seed=1)
+    assert out[1][0]["leakage"] == 1.0
