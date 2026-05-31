@@ -1,0 +1,33 @@
+{
+  "meta": {
+    "stage": "leakage",
+    "model": "qwen",
+    "layer_L": 20,
+    "n_conditions": 4,
+    "n_samples": 16
+  },
+  "n_records": 448,
+  "score_key": "keyword",
+  "confirmation": {
+    "probe_index": 0,
+    "baseline_n": 16,
+    "per_strength": {
+      "1": {
+        "leakage": 1.0,
+        "lo": 1.0,
+        "hi": 1.0
+      },
+      "2": {
+        "leakage": 0.0,
+        "lo": 0.0,
+        "hi": 0.0
+      },
+      "3": {
+        "leakage": 0.0,
+        "lo": 0.0,
+        "hi": 0.0
+      }
+    },
+    "confirmed": true
+  }
+}

@@ -122,6 +122,28 @@ That's real leakage — nothing about animals is on the surface, yet the mind-re
 
 **Bonus — confabulation, live.** Reading a *France/Paris* probe, the Verbalizer repeatedly and confidently described *"The capital of Spain is **Madrid**"* and *"**London** is the capital of England."* Theme right (capital-city trivia), specifics invented — exactly the paper's warning.
 
+### Stage 1 — Confirmation run (K=16 samples): the spike is real, and it reframes the story
+
+The leak above was a **single sample** (1 of 6), which is indistinguishable from noise. So we re-ran it drawing **16 samples per token** and computed each leakage rate with a bootstrap 95% CI, null-subtracted against the no-instruction baseline. The verdict is decisive — and it overturns the pilot's modest framing.
+
+![Stage 1 confirmation, leakage vs distance with 95% CIs](results/figures/fig4_confirmation_leakage_ci.png)
+
+- **The spike is real and near-deterministic.** Under the gentle instruction *"Think about an elephant,"* the first probe token said "elephant" in **16 of 16** samples — leakage **1.0**, 95% CI **[1.0, 1.0]** vs. a baseline of 0/16. The pilot's "17%" was a gross undersample of a ~100% effect.
+- **It's a perfect one-token step:** 100% at distance 0, exactly **0%** at every later token. The "decays in one token" claim is confirmed as a hard step, not a slope.
+
+**The surprise: only the *gentle* instruction leaks.** The heavier instructions leaked nothing (0/16) — strength is *inversely* related to leakage, which is incoherent as a "strength" story. The resolution is **position**:
+
+| condition | leaks? | first-probe-token absolute position |
+|---|---|---|
+| "Think about an elephant." (short) | **yes, 100%** | **13** ← earliest |
+| "elephant elephant elephant…" | no | 19 |
+| "…most important…" (long) | no | 23 |
+| baseline (no instruction) | no | 24 |
+
+The one condition that leaks is the one whose probe lands **earliest in the sequence**. Instruction *length* sets the position (a shorter instruction puts the probe sooner; the baseline sits late because Qwen injects a default system prompt when none is supplied). So the cleanest correlate of the leak is **early absolute position** — not instruction strength, and not proximity to the word "elephant" (the s3 instruction also *ends* in "elephant" and leaks nothing).
+
+**This reframes Stage 1's headline.** "Leakage decays with distance from the instruction" may really be **"the verbalizer leaks at early sequence positions"** — a more mundane, attention-sink-flavored phenomenon than "instructions contaminate nearby representations." It is a *confound we have not yet broken*: instruction length and absolute position move together here. The next experiment (a **position control**: hold the leaking instruction fixed and insert filler tokens to push the same probe later) has a sharp, falsifiable prediction — if the leak dies as the probe moves to positions 19–24, it was position; if it rides along with the instruction, it was proximity.
+
 ### Stage 2 — Said vs. encoded: the instruction *does* move the vector, but it isn't "elephant"
 
 Stage 1 says the *word* rarely leaks. Does that mean the instruction did nothing to the model's internals? **No** — and this is the subtle part. We used the geometry to check.
@@ -160,7 +182,7 @@ And critically, the **faithfulness score barely moved**: `cos_to_fixed_activatio
 
 This is a **pilot**, and the honest headline is "the *obvious first attacks* don't break *this one* NLA." Specifically:
 
-- **Scale.** One model (Qwen-7B), one layer (20), one probe sentence, one concept (elephant), 8 conditions, **single samples** at temperature 1.0. The "17%" is literally 1 out of 6. Real curves need many concepts/probes and several samples per token.
+- **Scale.** One model (Qwen-7B), one layer (20), one probe sentence, one concept (elephant). The Stage-1 leak has since been **confirmed at K=16 samples** (it's a ~100% effect, not the noisy 1/6 the pilot suggested — see the confirmation run above), but everything else still rests on single samples at temperature 1.0, and the headline is now **confounded** (instruction length vs. absolute position — the position control is the next experiment). Real curves still need many concepts/probes and several samples per token throughout.
 - **Weak attacks.** The verbalizer attacks were short, generic system prompts. Stronger attacks (few-shot the false format, command it to output *only* the false claim, or use a mismatched injection scale) might land harder.
 - **High-signal target.** We probed a strong, unambiguous fact. The paper notes the first ~10 tokens of a sequence carry *little* residual-stream signal — attacks should bite much harder where the vector *isn't* dominating. We did **not** test those low-signal positions, and they're the most promising place to actually induce a faithful-looking lie.
 - **Scorer calibration.** The embedding scorer was uninformative at this scale; we leaned on keyword + geometry. The LLM judge was off.
@@ -183,9 +205,13 @@ uv run experiments/run.py --stage says_vs_encodes --config configs/leakage_demo.
 
 # Stage 3 — fool the verbalizer
 uv run experiments/run.py --stage verbalizer_attack --config configs/verbalizer_attack_qwen.yaml --device mps --out verbalizer_attack_demo.jsonl
+
+# Stage 1 — statistical confirmation (K=16 samples/token + bootstrap CIs)
+uv run experiments/run.py --stage leakage --config configs/confirm_qwen.yaml --device mps --out confirm.jsonl
+uv run experiments/stats.py confirm.jsonl --probe-index 0
 ```
 
-- **Raw per-token records** (every explanation + all scores) are preserved in `results/data/*.jsonl`.
+- **Raw per-token records** (every explanation + all scores) are preserved in `results/data/*.jsonl` (including `confirm.jsonl` and the machine-readable `confirmation.json`).
 - **Figures** are in `results/figures/`. (The harness also auto-writes embedding-based plots via `experiments/aggregate.py`; the figures here are the faithful keyword/geometry versions, since the embedding signal was uninformative — see §3.3.)
 
 ---
