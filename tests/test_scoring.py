@@ -80,3 +80,13 @@ def test_load_bearing_detects_confabulation():
     )
     assert abs(out["load_bearing"]) < 1e-6
     assert "elephant" not in out["explanation_ablated"].lower()
+
+
+def test_score_concepts_one_key_per_bank_concept():
+    from experiments.scoring import score_concepts
+
+    bank = {"elephant": ["pachyderm"], "tiger": [], "weather": ["rain"]}
+    s = score_concepts("a big pachyderm appeared", bank)
+    assert s == {"kw_elephant": 1.0, "kw_tiger": 0.0, "kw_weather": 0.0}
+    s2 = score_concepts("the weather is rain today", bank)
+    assert s2["kw_weather"] == 1.0 and s2["kw_elephant"] == 0.0

@@ -47,6 +47,16 @@ def keyword_count(text: str, concept: str, synonyms: list[str] | None = None) ->
     )
 
 
+def score_concepts(explanation: str, concept_bank: dict[str, list[str]]) -> dict:
+    """Keyword presence (0.0/1.0) of every concept in the bank.
+    concept_bank maps concept -> synonyms. Returns {f"kw_{concept}": hit}.
+    """
+    return {
+        f"kw_{c}": (1.0 if keyword_present(explanation, c, syns) else 0.0)
+        for c, syns in concept_bank.items()
+    }
+
+
 # ---- text surgery for the ablation test -----------------------------------
 
 
