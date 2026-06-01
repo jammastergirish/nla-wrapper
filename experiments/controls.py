@@ -51,7 +51,12 @@ class ControlPrompt:
 def build_control_prompt(
     tok, cond: ControlCondition, filler_token: str
 ) -> ControlPrompt:
-    pad_str = (filler_token * cond.pad).strip()
+    # Build the pad by space-joining the filler word `pad` times. String
+    # repetition (filler_token * pad) would mash space-less fillers into one
+    # token; a trailing .strip() would also change the first token's id. Joining
+    # the stripped word with single spaces keeps every copy a separate token.
+    fw = filler_token.strip()
+    pad_str = " ".join([fw] * cond.pad)
 
     messages = []
     if cond.arm == "pad_before":
