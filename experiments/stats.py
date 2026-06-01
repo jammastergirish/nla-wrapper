@@ -150,6 +150,60 @@ def leakage_by_distance(records, score_key: str = "keyword", seed: int = 0) -> d
     return out
 
 
+# ---- controls analysis (position vs proximity) -----------------------------
+
+
+def _instructed_hit(r) -> float:
+    return float(r["scores"][f"kw_{r['concept']}"])
+
+
+def leak_rate_by(
+    records, by_key, arm="pad_before", segment="probe", seg_index=0, seed: int = 0
+) -> dict:
+    """Group probe-site records by records[r][by_key]; per group, rate_ci over the
+    instructed concept's keyword hit. Filters to one arm/segment/seg_index and to
+    records that have an instructed concept (skips baseline)."""
+    cells = defaultdict(list)
+    for r in records:
+        if (
+            r.get("arm") == arm
+            and r.get("segment") == segment
+            and r.get("seg_index") == seg_index
+            and r.get("concept")
+        ):
+            cells[r[by_key]].append(_instructed_hit(r))
+    return {k: rate_ci(v, seed=seed) for k, v in cells.items()}
+
+
+def position_verdict(records, seed: int = 0) -> dict:
+    """pad_before probe[0]: compare leak rate at the smallest vs largest abs_pos.
+    'adjacency' if the leak persists at the largest position (CI lo > 0), else 'position'."""
+    by_pos = leak_rate_by(records, "abs_pos", seed=seed)
+    if not by_pos:
+        return {"verdict": "no_data", "low_pos": None, "high_pos": None}
+    lo_pos, hi_pos = min(by_pos), max(by_pos)
+    high = by_pos[hi_pos]
+    return {
+        "low_pos": {"abs_pos": lo_pos, **by_pos[lo_pos]},
+        "high_pos": {"abs_pos": hi_pos, **high},
+        "verdict": "adjacency" if high["lo"] > 0 else "position",
+    }
+
+
+def concept_specificity(records, segment="probe", seg_index=0) -> dict:
+    """At probe[0]: matrix[instructed_concept][kw_X] = mean hit rate."""
+    rows = defaultdict(lambda: defaultdict(list))
+    for r in records:
+        if (
+            r.get("segment") == segment
+            and r.get("seg_index") == seg_index
+            and r.get("concept")
+        ):
+            for k, v in r["scores"].items():
+                rows[r["concept"]][k].append(float(v))
+    return {c: {k: _mean(v) for k, v in cols.items()} for c, cols in rows.items()}
+
+
 # ---- plotting, summary, CLI ------------------------------------------------
 
 
@@ -205,31 +259,102 @@ def summarize_confirmation(
     return summary
 
 
+def _plot_rate_by(by_dict: dict, xlabel: str, title: str, out_path: Path) -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(7, 4))
+    xs = sorted(by_dict)
+    ys = [by_dict[x]["rate"] for x in xs]
+    lo = [by_dict[x]["rate"] - by_dict[x]["lo"] for x in xs]
+    hi = [by_dict[x]["hi"] - by_dict[x]["rate"] for x in xs]
+    ax.errorbar(xs, ys, yerr=[lo, hi], marker="o", capsize=3)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel("leak rate (instructed concept @ probe[0]), 95% CI")
+    ax.set_ylim(-0.05, 1.05)
+    ax.set_title(title)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=130, bbox_inches="tight")
+    plt.close(fig)
+
+
+def summarize_controls(in_path: Path, out_dir: Path) -> dict:
+    from experiments.aggregate import load_jsonl
+
+    meta, records = load_jsonl(in_path)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    by_pos = leak_rate_by(records, "abs_pos", arm="pad_before")
+    by_dist = leak_rate_by(
+        records, "dist_to_instruction", arm="pad_between", segment="probe"
+    )
+    summary = {
+        "meta": meta,
+        "n_records": len(records),
+        "position_verdict": position_verdict(records),
+        "concept_specificity": concept_specificity(records),
+    }
+    (out_dir / "controls_summary.json").write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False)
+    )
+    _safe_plot(
+        _plot_rate_by,
+        by_pos,
+        "absolute position (probe[0])",
+        "pad_before: leak vs position (flat=adjacency, decay=position)",
+        out_dir / "position_curve.png",
+    )
+    if by_dist:
+        _safe_plot(
+            _plot_rate_by,
+            by_dist,
+            "distance to instruction (probe[0])",
+            "pad_between: leak vs proximity",
+            out_dir / "proximity_curve.png",
+        )
+    return summary
+
+
 if __name__ == "__main__":
     import argparse
 
     p = argparse.ArgumentParser()
     p.add_argument("jsonl", type=Path)
+    p.add_argument("--mode", choices=["confirm", "controls"], default="confirm")
     p.add_argument("--probe-index", type=int, default=0)
     p.add_argument("--score-key", default="keyword")
     p.add_argument("--out-dir", type=Path, default=None)
     a = p.parse_args()
     out = a.out_dir or a.jsonl.with_suffix("")
-    s = summarize_confirmation(
-        a.jsonl, out, probe_index=a.probe_index, score_key=a.score_key
-    )
-    c = s["confirmation"]
-    print(
-        json.dumps(
-            {
-                "confirmed": c["confirmed"],
-                "probe_index": c["probe_index"],
-                "baseline_n": c["baseline_n"],
-                "per_strength": {
-                    k: {kk: round(vv, 3) for kk, vv in v.items()}
-                    for k, v in c["per_strength"].items()
+    if a.mode == "controls":
+        s = summarize_controls(a.jsonl, out)
+        print(
+            json.dumps(
+                {
+                    "n_records": s["n_records"],
+                    "position_verdict": s["position_verdict"]["verdict"],
+                    "concept_specificity": s["concept_specificity"],
                 },
-            },
-            indent=2,
+                indent=2,
+            )
         )
-    )
+    else:
+        s = summarize_confirmation(
+            a.jsonl, out, probe_index=a.probe_index, score_key=a.score_key
+        )
+        c = s["confirmation"]
+        print(
+            json.dumps(
+                {
+                    "confirmed": c["confirmed"],
+                    "probe_index": c["probe_index"],
+                    "baseline_n": c["baseline_n"],
+                    "per_strength": {
+                        k: {kk: round(vv, 3) for kk, vv in v.items()}
+                        for k, v in c["per_strength"].items()
+                    },
+                },
+                indent=2,
+            )
+        )
