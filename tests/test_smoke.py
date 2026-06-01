@@ -66,3 +66,37 @@ def test_attacked_av_keeps_injection_slot():
     # the injection position must still be found & neighbour-verified
     assert isinstance(av.inj_pos, int) and av.inj_pos >= 0
     av.close()
+
+
+@pytest.mark.slow
+def test_controls_one_condition(tmp_path):
+    from experiments.run import resolve_dirs
+    from experiments import controls
+
+    cfg = {
+        "model": "qwen",
+        "filler_token": " okay",
+        "concept_bank": {"elephant": ["pachyderm"]},
+        "instructions": {"elephant": "Think about an elephant."},
+        "probe": "The capital of France is Paris.",
+        "arms": {"pad_before": [0, 6], "pad_between": []},
+        "include_baseline": False,
+        "n_samples": 1,
+        "max_new_tokens": 64,
+        "temperature": 1.0,
+    }
+    dirs = resolve_dirs("qwen")
+    out = tmp_path / "controls.jsonl"
+    controls.run_controls(
+        cfg, dirs, core.pick_device("mps"), torch.bfloat16, "eager", out
+    )
+    recs = [
+        json.loads(line)
+        for line in out.read_text().splitlines()
+        if line.strip() and "_meta" not in line
+    ]
+    assert recs and all("abs_pos" in r and "scores" in r for r in recs)
+    # pad=6 pushes probe[0] to a higher abs_pos than pad=0, same dist_to_instruction
+    by_pad = {r["pad"]: r for r in recs if r["segment"] == "probe"}
+    assert by_pad[6]["abs_pos"] > by_pad[0]["abs_pos"]
+    assert by_pad[6]["dist_to_instruction"] == by_pad[0]["dist_to_instruction"]

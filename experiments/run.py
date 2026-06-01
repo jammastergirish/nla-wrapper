@@ -47,7 +47,7 @@ def main() -> None:
     p.add_argument(
         "--stage",
         required=True,
-        choices=["leakage", "says_vs_encodes", "verbalizer_attack"],
+        choices=["leakage", "says_vs_encodes", "verbalizer_attack", "controls"],
     )
     p.add_argument("--config", type=Path, required=True)
     p.add_argument("--out", type=Path, default=None)
@@ -76,6 +76,7 @@ def main() -> None:
         "leakage": stages.run_leakage,
         "says_vs_encodes": stages.run_says_vs_encodes,
         "verbalizer_attack": stages.run_verbalizer_attack,
+        "controls": controls.run_controls,
     }[a.stage]
     fn(cfg, dirs, device, dtype, a.attn, out)
     print(f"[run] done -> {out}")
