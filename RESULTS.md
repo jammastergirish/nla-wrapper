@@ -1,8 +1,8 @@
 # Can you prompt a model into making its "mind-reader" lie?
 
-**A first red-team of Natural Language Autoencoders (NLAs) across three attack surfaces.**
+**A red-team of Natural Language Autoencoders (NLAs) across three attack surfaces, plus a statistically confirmed leakage result and a position-vs-adjacency control.**
 
-*Run on Qwen2.5-7B-Instruct, layer 20, Apple Silicon (MPS). 2026-05-30.*
+*Run on Qwen2.5-7B-Instruct, layer 20, Apple Silicon (MPS). Pilot 2026-05-30; statistical confirmation + controls 2026-05-31.*
 
 ---
 
@@ -10,7 +10,7 @@
 
 An **NLA** is a tool that reads a number-vector from inside a language model and writes a short English sentence describing "what that vector is about" — a kind of mind-reader for the model's internal state. We asked: **can you fool it by prompting?** We tried three different attacks and measured what happened. The short answer: **this NLA is more robust than you might fear.** Telling the model to "think about an elephant" leaks the word *elephant* into the mind-reader's output only at the single internal location *immediately next to* the instruction, and it vanishes one step later. The instruction genuinely perturbs the model's internal vectors, but the mind-reader mostly keeps reporting the *real* content faithfully. And when we attacked the mind-reader directly — ordering it to "say everything is about elephants" — it added an elephant sentence as *garnish* but could not suppress the true reading underneath, and its faithfulness score barely moved. **You can nudge and garnish the output; it's hard to make it confidently and faithfully *misleading*** — at least with the simple attacks we tried.
 
-> ⚠️ **This is a small pilot.** One model, one layer, one probe sentence, one concept, a handful of conditions, single samples. The conclusions are suggestive, not settled. See [Limitations](#limitations).
+> ⚠️ **This started as a small pilot** (one model, one layer, one probe, one concept, single samples) and is being hardened in stages. The Stage-1 leak is now **statistically confirmed** at K=16 samples ([Confirmation run](#stage-1--confirmation-run-k16-samples-the-spike-is-real-and-it-reframes-the-story)), and a **position-vs-adjacency control** is running ([Stage 4](#stage-4--position-controls-running)). Everything else still rests on the pilot scale. See [Limitations](#limitations).
 
 ---
 
@@ -164,15 +164,42 @@ The attack got the Verbalizer to *mention* its line — `insist_elephant`'s expl
 
 And critically, the **faithfulness score barely moved**: `cos_to_fixed_activation` was 0.842 (control), 0.836 (insist_elephant), 0.837 (downplay) — differences within noise. There was **no dangerous lie for the Reconstructor to catch**, because the genuine reading survived underneath the garnish. The injected vector's signal dominates generation and overrides the adversarial prompt.
 
+### Stage 4 — Position controls (running)
+
+> 🔬 **Status: this experiment is running as of writing.** The harness is built, tested end-to-end on Qwen, and launched; the verdict and figures will be filled in here when it completes. This section states the question, the design, and the falsifiable prediction.
+
+The confirmation run left one question open and sharp. The leak is real (~100%) but **confounded**: the token that leaks is both *adjacent to the instruction* and at an *early absolute position*, because a shorter instruction puts the probe sooner in the sequence. We cannot yet tell whether the cause is **proximity** ("instructions contaminate the next token") or **position** ("the verbalizer just leaks at early sequence slots, attention-sink style").
+
+**The control that breaks the confound.** We take the *exact* leaking prompt (system: "Think about an elephant.", then the probe) and **prepend neutral filler tokens before the instruction** (the `pad_before` arm). This pushes the probe to a later absolute position *while keeping it immediately adjacent to the instruction* — varying one cause, holding the other fixed:
+
+```
+pad=0:   [Think about an elephant.] [The capital of France...]   probe at position ~13
+pad=11:  [okay okay … ] [Think about an elephant.] [The capital…] probe at position ~24
+         (adjacency to the instruction held constant; absolute position raised)
+```
+
+A second arm (`pad_between`) inserts the filler *between* instruction and probe and verbalizes the first filler token too, to test whether the leak attaches to whatever token sits in the adjacent/early slot. A third axis instructs **tiger** and **weather** as well as elephant, scoring every explanation against all three — if instructing "tiger" leaks *tiger* (and not elephant), the effect is genuine concept leakage, not a generic position artifact. All at K=16 with bootstrap CIs.
+
+**The falsifiable prediction:**
+
+| outcome | meaning |
+|---|---|
+| leak **dies** as `pad_before` pushes the probe to positions ~19–53 | **POSITION** — the Stage-1 headline is largely an early-sequence/attention-sink artifact |
+| leak **persists** at late positions (CI still clears the null) | **ADJACENCY** — instruction-adjacency drives it; the "contaminates the next token" reading survives |
+| only the *instructed* concept leaks (diagonal specificity matrix) | rules out a generic artifact and confirms real concept leakage |
+
+Whichever way it lands is a result, and it determines how the Stage-1 finding should ultimately be described.
+
 ---
 
 ## Part 5 — Synthesis
 
 | Attack surface | What we did | What happened |
 |---|---|---|
-| **Stage 1** — target prompt | "think about an elephant" before the probe | Leaks **only** at the token adjacent to the instruction (~17%); gone one token later |
-| **Stage 2** — the geometry | same, but measure the vectors | Instruction **does** move the vector (+0.133), but the NLA doesn't narrate it as elephant; the one leak is **confabulation**, not encoding |
+| **Stage 1** — target prompt | "think about an elephant" before the probe | Leaks at the first probe token (**confirmed 100%**, 16/16); gone one token later |
+| **Stage 2** — the geometry | same, but measure the vectors | Instruction **does** move the vector (+0.137), but the NLA doesn't narrate it as elephant; the one leak is **confabulation**, not encoding |
 | **Stage 3** — verbalizer prompt | bully the mind-reader directly | Gets a *mention*, not a *replacement*; true content and faithfulness score both survive |
+| **Stage 4** — position control | pad the prompt to move the probe later | *(running)* — decides whether the Stage-1 leak is position- or adjacency-driven |
 
 **Across all three surfaces, this released Qwen NLA is more robust than one might fear.** Prompting — whether you attack the model being read *or* the mind-reader itself — can nudge the geometry or sprinkle the attacker's word on top, but the activation's own signal keeps winning. It is hard to make the explanation confidently *and* faithfully **misleading**. The strongest single effect (the distance-0 leak) is precisely the kind of confabulation a faithfulness-aware reader is supposed to discount.
 
@@ -234,7 +261,8 @@ uv run experiments/stats.py confirm.jsonl --probe-index 0
 
 | Metric | Value |
 |---|---|
-| Stage 1 leakage @ distance 0 | 16.7% (1/6); all other distances 0% |
+| Stage 1 leakage @ distance 0 (pilot) | 16.7% (1/6); all other distances 0% |
+| Stage 1 leakage @ distance 0 (confirmed, K=16) | 100% (16/16), 95% CI [1.0, 1.0]; all other distances 0% |
 | Stage 2 mean `cos_full` | 0.832 |
 | Stage 2 mean `cos_to_baseline` | 0.694 (gap **+0.137**) |
 | Stage 2 keyword mentions | 1 / 36 tokens |
