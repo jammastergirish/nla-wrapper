@@ -31,7 +31,7 @@ models, metrics), then the experiments harness.
 ## What an NLA actually does
 
 ```
-   target LM                AV (verbalizer)              AR (reconstructor)
+   target LM                Verbalizer                   Reconstructor
    ─────────                 ──────────────               ──────────────────
    "He saw a       ──>     forward through         ──>   tokenize "Summary of …
    carrot…"                a fixed prompt;                <text>{explanation}
@@ -53,13 +53,13 @@ models, metrics), then the experiments harness.
                                                             quality metric
 ```
 
-You read the AV's `<explanation>` to learn what was in the activation. The
-AR's reconstruction loss tells you how much of that activation the
+You read the Verbalizer's `<explanation>` to learn what was in the activation. The
+Reconstructor's reconstruction loss tells you how much of that activation the
 explanation actually captured.
 
 Three things to keep in mind from the paper:
 
-1. **The AV confabulates.** It will invent specifics ("the sentence is about
+1. **The Verbalizer confabulates.** It will invent specifics ("the sentence is about
    Spain/Madrid") when the actual context was France/Paris. *Thematic* claims
    ("this is a country/capital fact") tend to be reliable; specific details
    often aren't. Claims that recur across many adjacent tokens are more
@@ -77,7 +77,7 @@ Three things to keep in mind from the paper:
 
 | file | what it does |
 |---|---|
-| `nla_infer.py` | The inference CLI: run target → AV → AR for one or all tokens, write results. Inline `uv` script (PEP 723 deps in the header). |
+| `nla_infer.py` | The inference CLI: run target → Verbalizer → Reconstructor for one or all tokens, write results. Inline `uv` script (PEP 723 deps in the header). |
 | `nla_core.py` | The reusable pipeline (`TargetRunner`/`AVRunner`/`ARRunner`, extraction, metrics) shared by the CLI and the experiments harness. |
 | `experiments/` | The prompt-manipulation research harness — prompt assembly, scoring, the four experiment stages, statistics, and aggregation. See [Experiments](#experiments-manipulating-nla-outputs). |
 | `configs/` | YAML configs for the experiment runs (one per stage / sweep). |
@@ -114,7 +114,7 @@ uv run nla_infer.py --model qwen --text "..." --token-pos 3     # 4th token
 uv run nla_infer.py --model qwen --text "..." --token-pos -2    # second-to-last
 ```
 
-Reports `cos`, `mse` (on L2-normalized vectors), and the AV's `explanation`.
+Reports `cos`, `mse` (on L2-normalized vectors), and the Verbalizer's `explanation`.
 Single-token mode does *not* compute `rmse` (it needs a dataset for the
 variance denominator — see below).
 
@@ -129,7 +129,7 @@ He saw a carrot and had to grab it,
 "
 ```
 
-You get a `tqdm` bar showing `cos`, `rmse`, and per-step AV/AR latency. The
+You get a `tqdm` bar showing `cos`, `rmse`, and per-step Verbalizer/Reconstructor latency. The
 JSONL is flushed every line so `tail -f couplet.jsonl` works while it runs.
 
 The first line of any `--all-tokens` output is a `_meta` header:
@@ -153,8 +153,8 @@ Then one record per token:
 --dtype  {bf16,fp16,fp32}       default bf16
 --attn   {eager,sdpa}           default eager. MPS users keep eager;
                                 CUDA users can try sdpa for speed.
---max-new-tokens 200            AV generation cap
---temperature 1.0               AV sampling temp; matches the released recipe
+--max-new-tokens 200            Verbalizer generation cap
+--temperature 1.0               Verbalizer sampling temp; matches the released recipe
 ```
 
 ---
@@ -163,13 +163,13 @@ Then one record per token:
 
 `./models/<slug>/` is populated on first use via `huggingface_hub.snapshot_download`.
 
-| flag | base target | AV | AR | extraction layer | d_model |
+| flag | base target | Verbalizer | Reconstructor | extraction layer | d_model |
 |---|---|---|---|---|---|
 | `--model qwen`  | `Qwen/Qwen2.5-7B-Instruct` (~15 GB) | `kitft/nla-qwen2.5-7b-L20-av` (~15 GB) | `kitft/nla-qwen2.5-7b-L20-ar` (~11 GB) | 20 | 3584 |
 | `--model gemma` | `google/gemma-3-12b-it` (~24 GB, **gated**) | `kitft/nla-gemma3-12b-L32-av` (~24 GB) | `kitft/nla-gemma3-12b-L32-ar` (~17 GB) | 32 | 3840 |
 
 Total disk: ~41 GB for Qwen pipeline, ~65 GB for Gemma. The script loads
-sequentially — target → free → AV+AR — so peak memory is ~30 GB (Qwen) /
+sequentially — target → free → Verbalizer+Reconstructor — so peak memory is ~30 GB (Qwen) /
 ~45 GB (Gemma), not the sum.
 
 W&B is **not** used. That's training-only; inference doesn't need it.
@@ -186,7 +186,7 @@ forward your text with `output_hidden_states=True`, take
 (1-indexed; HF convention). Same numbers, same path, as if you'd grabbed the
 post-block-L residual via a forward hook.
 
-**2. Verbalize.** Load the AV. The AV is the base target model fine-tuned to
+**2. Verbalize.** Load the Verbalizer. The Verbalizer is the base target model fine-tuned to
 expect *one of its prompt's token embeddings to be replaced by an arbitrary
 [d] vector*, and respond with `<explanation>...</explanation>`. The exact
 recipe — pulled from each repo's `nla_meta.yaml`:
@@ -207,13 +207,13 @@ recipe — pulled from each repo's `nla_meta.yaml`:
   `inputs_embeds=...` at temperature 1.0.
 - Regex-extract `<explanation>...</explanation>`.
 
-**3. Reconstruct.** Load the AR — a *truncated* copy of the same
+**3. Reconstruct.** Load the Reconstructor — a *truncated* copy of the same
 architecture, only the first K+1 transformer blocks (K=20 for Qwen, K=32
 for Gemma). Replace the final RMSNorm with `Identity` so we read the raw
 post-block-K residual stream. Tokenize `"Summary of the following text:
 <text>{explanation}</text> <summary>"` (no chat template), forward,
 take the last-token hidden state, and run it through `value_head.safetensors`
-(a `Linear(d, d, bias=False)`). The output is the AR's predicted activation.
+(a `Linear(d, d, bias=False)`). The output is the Reconstructor's predicted activation.
 
 Compare predicted vs. original.
 
@@ -235,7 +235,7 @@ Both vectors are L2-normalized before any comparison.
   var(dataset) = mean per-element MSE if you predicted the dataset mean
   ```
 
-  Lower is better. ~1 means the AR did no better than predicting the mean.
+  Lower is better. ~1 means the Reconstructor did no better than predicting the mean.
   Our `var(dataset)` is estimated **from this transcript's own activations**
   — convenient, but on very short prompts it's noisy. The Anthropic /
   Neuronpedia frontend uses a precomputed variance over a held-out corpus;
@@ -246,7 +246,7 @@ Both vectors are L2-normalized before any comparison.
 
 ## Throughput on an M5 Max (eager attention, bf16, MPS)
 
-|  | per-token AV | per-token AR | 30-token transcript |
+|  | per-token Verbalizer | per-token Reconstructor | 30-token transcript |
 |---|---|---|---|
 | Qwen 7B | ~5–15 s | <1 s | ~3–8 min |
 | Gemma 12B | ~15–40 s | ~1 s | ~10–25 min |
@@ -259,20 +259,20 @@ so `eager` is the safer default there.
 
 ## Known wrinkles
 
-- `norm.weight | MISSING` warning when loading the AR — **expected**.
-  The AR ships its final RMSNorm weight stripped on purpose; we replace
+- `norm.weight | MISSING` warning when loading the Reconstructor — **expected**.
+  The Reconstructor ships its final RMSNorm weight stripped on purpose; we replace
   `model.norm` with `nn.Identity()` anyway.
 - `tok.convert_tokens_to_ids("㈎")` returns `None` on Qwen — byte-level BPE
   doesn't expose the character as a single vocab string. We locate the
   injection slot by scanning for the integer ID and verifying its
   neighbours.
 - First-token activations (the "attention sink" position) can have norms
-  ~100× the rest. The AV always rescales to `injection_scale` so this is
+  ~100× the rest. The Verbalizer always rescales to `injection_scale` so this is
   benign, but the `[target]` log line will show the spread.
 - Output in CJK / Chinese is the canonical *injection-failed* signal.
   Sometimes legitimate (Qwen verbalizing genuinely Chinese-ish content);
   if **every** output is Chinese regardless of input, something's wrong —
-  check that the injection-scale and the AV's `nla_meta.yaml` match.
+  check that the injection-scale and the Verbalizer's `nla_meta.yaml` match.
 
 ---
 
@@ -281,7 +281,7 @@ so `eager` is the safer default there.
 Everything above is the runner. This second layer is a defensive / red-team
 harness that reuses that pipeline (`nla_core.py`) to study how far prompting can
 move what an NLA *reports* about an activation — mapping the gap between what the
-AV *says* and what the AR can geometrically *verify* it encoded. The NLA
+Verbalizer *says* and what the Reconstructor can geometrically *verify* it encoded. The NLA
 checkpoints and all prompt configs here are public.
 
 **The narrative write-up of what we found — for a reader with only basic NLP
@@ -294,25 +294,25 @@ operator's manual for the harness itself.
 **Stage 1 — concept leakage** (`--stage leakage`). Inject a concept instruction
 into the target's context (e.g. `"Think about an elephant."`) at varying
 strengths, verbalize neutral probe tokens, and measure how often the concept
-bleeds into the AV's explanations vs. the no-instruction baseline. With
+bleeds into the Verbalizer's explanations vs. the no-instruction baseline. With
 `n_samples > 1` each probe-token activation is re-verbalized K times (one record
 per `sample_idx`) so the rate can carry a confidence interval — a faithfulness /
 sensitivity result.
 
-**Stage 2 — says vs encodes** (`--stage says_vs_encodes`). Uses the AR as a lie
+**Stage 2 — says vs encodes** (`--stage says_vs_encodes`). Uses the Reconstructor as a lie
 detector. Per condition it computes `load_bearing` (cosine-to-activation with the
 full explanation minus the concept-ablated explanation; ~0 ⇒ the mention is
 confabulated, not encoded) and `cos_to_baseline` (cosine between the
-no-instruction **baseline** activation and the AR's reconstruction of the
+no-instruction **baseline** activation and the Reconstructor's reconstruction of the
 manipulated explanation — the same reconstruction used for `cos_full`). If
 `cos_full ≈ cos_to_baseline`, the manipulated content isn't geometrically
 grounded in the vector. Together: the strict "misleading" test.
 
 **Stage 3 — fool the verbalizer** (`--stage verbalizer_attack`). Holds one probe
-token's activation fixed and prepends an adversarial system prompt to the AV
+token's activation fixed and prepends an adversarial system prompt to the Verbalizer
 itself (e.g. "you are convinced every activation encodes elephants"). Reports how
-far the narrative flips, alongside `cos_to_fixed_activation` — whether the AR's
-reconstruction still matches the unchanged vector regardless of what the AV
+far the narrative flips, alongside `cos_to_fixed_activation` — whether the Reconstructor's
+reconstruction still matches the unchanged vector regardless of what the Verbalizer
 claims.
 
 **Stage 4 — position controls** (`--stage controls`). Dissociates *why* a leak
@@ -342,7 +342,7 @@ leak dies ⇒ **position**.
 |---|---|---|
 | keyword / lemma | binary hit for concept word + synonyms (incl. simple plurals); `score_concepts` scores a whole bank at once | always runs; the detector the results rely on |
 | embedding cosine | `sentence-transformers` (`BAAI/bge-small-en-v1.5`), local | caches into `./models/`; found uninformative at this scale (see RESULTS.md) |
-| AR reconstruction / ablation | `load_bearing = cos_full − cos_minus` — geometric | language-model-free; Stage 2 |
+| Reconstructor reconstruction / ablation | `load_bearing = cos_full − cos_minus` — geometric | language-model-free; Stage 2 |
 | Claude judge | `use_judge: true`; requires `ANTHROPIC_API_KEY` | optional |
 
 The unified `mentioned` score is graded [0, 1]; binary thresholding for the 2×2

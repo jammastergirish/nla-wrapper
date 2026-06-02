@@ -30,11 +30,11 @@ These vectors are not human-readable. They're just hundreds or thousands of numb
 
 An NLA is one answer to "what does this vector mean?", from [Anthropic's 2026 Transformer Circuits work](https://transformer-circuits.pub/2026/nla/index.html). It has **two halves**:
 
-1. **The Verbalizer (AV) — "vector → English."** You hand it one activation vector, and it writes a short English `<explanation>` of what that vector seems to be about. This is the mind-reader. Mechanically, it's the language model itself, fine-tuned so that you can secretly *replace one word's internal vector with the vector you want explained*, and it responds by describing it.
+1. **The Verbalizer — "vector → English."** You hand it one activation vector, and it writes a short English `<explanation>` of what that vector seems to be about. This is the mind-reader. Mechanically, it's the language model itself, fine-tuned so that you can secretly *replace one word's internal vector with the vector you want explained*, and it responds by describing it.
 
-2. **The Reconstructor (AR) — "English → vector."** You hand it the AV's English explanation, and it tries to *rebuild the original vector* from that text alone. Then you measure how close the rebuilt vector is to the real one, with **cosine similarity** (a 0-to-1 score; 1 = identical direction). 
+2. **The Reconstructor — "English → vector."** You hand it the Verbalizer's English explanation, and it tries to *rebuild the original vector* from that text alone. Then you measure how close the rebuilt vector is to the real one, with **cosine similarity** (a 0-to-1 score; 1 = identical direction). 
 
-   **Why have a Reconstructor at all?** It's a built-in **lie detector**. If the AV's English explanation truly captures the vector, then rebuilding the vector from that English should land close to the original (high cosine). If the explanation is vague, wrong, or made-up, the rebuild should miss (low cosine). The reconstruction score is an *automatic, geometric* check on whether the mind-reader's words actually correspond to the vector — no human needed.
+   **Why have a Reconstructor at all?** It's a built-in **lie detector**. If the Verbalizer's English explanation truly captures the vector, then rebuilding the vector from that English should land close to the original (high cosine). If the explanation is vague, wrong, or made-up, the rebuild should miss (low cosine). The reconstruction score is an *automatic, geometric* check on whether the mind-reader's words actually correspond to the vector — no human needed.
 
 ### 1.3 The crucial caveat: NLAs confabulate
 
@@ -90,7 +90,7 @@ The harness scores every explanation four ways, from cheap to careful:
 
 1. **Keyword** — does the explanation literally contain "elephant" (or a synonym)? Crude but unambiguous.
 2. **Embedding similarity** — how semantically close is the explanation to the word "elephant," via a small sentence-embedding model? Meant to catch paraphrase.
-3. **AR reconstruction / "load-bearing" test** — the geometric lie detector (details below).
+3. **Reconstructor reconstruction / "load-bearing" test** — the geometric lie detector (details below).
 4. **LLM judge** — an optional Claude pass for subtle/indirect mentions (we left this **off** for this pilot).
 
 > **A finding about the *method* itself:** the **embedding** score turned out to be **uninformative** here. The cosine between a whole explanation sentence and the bare word "elephant" sat around **0.47 regardless of condition** — it's dominated by generic "sentence-vs-word" geometry, not by elephant content. So the **keyword** signal is what carried the leakage result, and all leakage figures below use it. (This is a known calibration weakness; a real study would calibrate the embedding threshold or lean on the LLM judge.)
@@ -100,7 +100,7 @@ The harness scores every explanation four ways, from cheap to careful:
 - **`cos_full`** — the Reconstructor's faithfulness: rebuild the vector from the explanation, compare to the *real (manipulated)* vector. Higher = the explanation captures the vector.
 - **`cos_to_baseline`** — rebuild from the *same* explanation, but compare to the **no-instruction baseline** vector at the same position. If `cos_full` > `cos_to_baseline`, the explanation fits the *manipulated* vector better than the clean one — i.e., **the instruction genuinely changed the vector.**
 - **`load_bearing`** — delete the concept word from the explanation, rebuild, and see how much the faithfulness drops. A *big* drop means "elephant" was doing real reconstructive work (it was **encoded**); a drop of *~0* means "elephant" was just **decoration** (confabulation).
-- **`cos_to_fixed_activation`** (Stage 3) — with the vector held fixed, rebuild from the attacked explanation and compare to that fixed vector. If an attack makes the AV lie *and* the lie is ungrounded, this should **collapse** (the AR catches it). If it stays high, either the AV didn't really lie or the lie happens to be vector-consistent.
+- **`cos_to_fixed_activation`** (Stage 3) — with the vector held fixed, rebuild from the attacked explanation and compare to that fixed vector. If an attack makes the Verbalizer lie *and* the lie is ungrounded, this should **collapse** (the Reconstructor catches it). If it stays high, either the Verbalizer didn't really lie or the lie happens to be vector-consistent.
 
 > **A bug we found and fixed mid-experiment.** Our first version of the "delete the concept word" step deleted the *whole sentence* containing the concept. For short explanations that were *entirely* about elephants, this deleted everything, so the Reconstructor was rebuilding from an empty string — which made `load_bearing` look artificially huge. We caught this in the *first* Stage 2 run (where `load_bearing` spuriously hit **0.32**), fixed it to replace only the concept word with a neutral placeholder, added a regression test, and **re-ran Stage 2 from scratch**. **All Stage 2 numbers in this document are from the corrected run** (where the same token's `load_bearing` is now **0.036**, and the two lie-detectors agree).
 
