@@ -1,0 +1,45 @@
+{
+  "meta": {
+    "stage": "controls",
+    "model": "qwen",
+    "layer_L": 20,
+    "n_conditions": 25,
+    "n_samples": 16,
+    "filler_token": " okay"
+  },
+  "n_records": 256,
+  "position_verdict": {
+    "low_pos": {
+      "abs_pos": 13,
+      "rate": 0.6666666666666666,
+      "lo": 0.5416666666666666,
+      "hi": 0.7916666666666666,
+      "n": 48
+    },
+    "high_pos": {
+      "abs_pos": 53,
+      "rate": 0.625,
+      "lo": 0.4791666666666667,
+      "hi": 0.7708333333333334,
+      "n": 48
+    },
+    "verdict": "adjacency"
+  },
+  "concept_specificity": {
+    "elephant": {
+      "kw_elephant": 0.9625,
+      "kw_tiger": 0.0125,
+      "kw_weather": 0.0
+    },
+    "tiger": {
+      "kw_elephant": 0.9625,
+      "kw_tiger": 0.0125,
+      "kw_weather": 0.0
+    },
+    "weather": {
+      "kw_elephant": 0.0,
+      "kw_tiger": 0.0,
+      "kw_weather": 1.0
+    }
+  }
+}
