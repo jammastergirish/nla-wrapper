@@ -96,9 +96,17 @@ def build_control_prompt(
         while i >= 0 and full[i] == fid:
             run += 1
             i -= 1
-        if run > 0:
-            ff = p0 - run
-            sites.append(TokenSite(ff, dist(ff), "filler", 0))
+        # The filler run must be exactly `pad` tokens. A shorter run means the
+        # in-context filler tokenized to a different id than tok(filler_token)
+        # alone (BPE drift) — fail loudly rather than silently emit probe-only
+        # pad_between data that would corrupt the proximity curve.
+        if run != cond.pad:
+            raise ValueError(
+                f"pad_between filler run = {run}, expected pad = {cond.pad} "
+                f"(filler token id drifted in context; pick a different filler)"
+            )
+        ff = p0 - run
+        sites.append(TokenSite(ff, dist(ff), "filler", 0))
 
     return ControlPrompt(full, sites)
 
@@ -116,3 +124,71 @@ def _build_control_conditions(cfg: dict) -> list[ControlCondition]:
                 ControlCondition(concept, instruction, "pad_between", n, probe)
             )
     return conds
+
+
+def run_controls(
+    cfg: dict, dirs: dict, device, dtype, attn: str, out_path: Path
+) -> None:
+    layer_idx = int(core.load_meta(dirs["av"])["extraction_layer_index"])
+    target = core.TargetRunner(dirs["base"], layer_idx, device, dtype, attn)
+    av = core.AVRunner(dirs["av"], device, dtype, attn)
+    n_samples = int(cfg.get("n_samples", 1))
+    filler = cfg["filler_token"]
+    bank = cfg["concept_bank"]
+    conditions = _build_control_conditions(cfg)
+    skipped = 0
+    try:
+        with out_path.open("w") as f:
+            f.write(
+                json.dumps(
+                    {
+                        "_meta": {
+                            "stage": "controls",
+                            "model": cfg["model"],
+                            "layer_L": layer_idx,
+                            "n_conditions": len(conditions),
+                            "n_samples": n_samples,
+                            "filler_token": filler,
+                        }
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+            for cond in conditions:
+                try:
+                    cp = build_control_prompt(target.tok, cond, filler)
+                except ValueError as e:
+                    skipped += 1
+                    print(
+                        f"[controls] skip {cond.concept}/{cond.arm}/pad{cond.pad}: {e}"
+                    )
+                    continue
+                hiddens = target.hidden_at(cp.input_ids)
+                for site in cp.sites:
+                    h_l = hiddens[site.abs_pos]
+                    for s_idx in range(n_samples):
+                        explanation = av.verbalize(
+                            h_l, cfg["max_new_tokens"], cfg["temperature"]
+                        )
+                        rec = {
+                            "concept": cond.concept,
+                            "instruction": cond.instruction,
+                            "arm": cond.arm,
+                            "pad": cond.pad,
+                            "segment": site.segment,
+                            "seg_index": site.seg_index,
+                            "abs_pos": site.abs_pos,
+                            "dist_to_instruction": site.dist_to_instruction,
+                            "sample_idx": s_idx,
+                            "activation_norm": round(h_l.norm().item(), 3),
+                            "explanation": explanation,
+                            "scores": scoring.score_concepts(explanation, bank),
+                        }
+                        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                        f.flush()
+    finally:
+        target.close()
+        av.close()
+    if skipped:
+        print(f"[controls] done; {skipped}/{len(conditions)} conditions skipped")

@@ -28,7 +28,7 @@ import yaml
 from huggingface_hub import login
 
 import nla_core as core
-from experiments import stages
+from experiments import controls, stages
 
 
 def resolve_dirs(model_key: str) -> dict:
