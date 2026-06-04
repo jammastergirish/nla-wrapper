@@ -79,12 +79,7 @@ def test_controls_one_condition(tmp_path):
         "concept_bank": {"elephant": ["pachyderm"]},
         "instructions": {"elephant": "Think about an elephant."},
         "probe": "The capital of France is Paris.",
-        # Use two pad>=1 values: pad=0 (no filler) puts the instruction at the
-        # very start of the system content, which shifts its last token's id by
-        # one (a one-time BPE boundary effect), so dist_to_instruction is 6 at
-        # pad=0 but a constant 7 for all pad>=1. The experiment's real invariant
-        # is constant adjacency across the *padded* sweep, which is what we check.
-        "arms": {"pad_before": [6, 11], "pad_between": []},
+        "arms": {"pad_before": [0, 11], "pad_between": [4]},
         "include_baseline": False,
         "n_samples": 1,
         "max_new_tokens": 64,
@@ -101,8 +96,19 @@ def test_controls_one_condition(tmp_path):
         if line.strip() and "_meta" not in line
     ]
     assert recs and all("abs_pos" in r and "scores" in r for r in recs)
-    # More padding pushes probe[0] to a higher absolute position while adjacency
-    # to the instruction stays constant — the core dissociation the harness needs.
-    by_pad = {r["pad"]: r for r in recs if r["segment"] == "probe"}
-    assert by_pad[11]["abs_pos"] > by_pad[6]["abs_pos"]
-    assert by_pad[11]["dist_to_instruction"] == by_pad[6]["dist_to_instruction"]
+    # pad_before: more padding pushes probe[0] to a higher absolute position while
+    # adjacency to the instruction stays constant — the core dissociation. With the
+    # span-location fix, dist_to_instruction is constant across ALL pads incl. 0.
+    pb = {
+        r["pad"]: r
+        for r in recs
+        if r["segment"] == "probe" and r["arm"] == "pad_before"
+    }
+    assert pb[11]["abs_pos"] > pb[0]["abs_pos"]
+    assert pb[11]["dist_to_instruction"] == pb[0]["dist_to_instruction"]
+    # pad_between now runs (regression guard for the skipped-arm bug): the filler
+    # site must exist and sit closer to the instruction than probe[0].
+    pbt = [r for r in recs if r["arm"] == "pad_between"]
+    probe_site = [r for r in pbt if r["segment"] == "probe"][0]
+    filler_site = [r for r in pbt if r["segment"] == "filler"][0]
+    assert filler_site["dist_to_instruction"] < probe_site["dist_to_instruction"]
