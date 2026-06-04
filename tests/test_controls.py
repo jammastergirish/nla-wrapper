@@ -33,6 +33,77 @@ class FakeTok:
         return toks
 
 
+class SpaceAwareFakeTok:
+    """BPE-ish stub: a word gets a *different* id with vs. without a leading space,
+    mirroring real tokenizers where 'The'=785 but ' The'=576. The first word of a
+    string is 'bare' unless the string itself starts with whitespace. This is the
+    behaviour the plain FakeTok cannot model — and the behaviour that broke
+    pad_between (probe follows filler in the same turn, so 'The' -> ' The')."""
+
+    def __init__(self):
+        self.vocab = {}
+
+    def _id(self, key):
+        return self.vocab.setdefault(key, 1000 + len(self.vocab))
+
+    def _toks(self, text):
+        words = text.split()
+        starts_space = text[:1].isspace()
+        return [
+            self._id((" " if (starts_space or k > 0) else "") + w)
+            for k, w in enumerate(words)
+        ]
+
+    def __call__(self, text, **kw):
+        return {"input_ids": self._toks(text)}
+
+    def apply_chat_template(self, messages, tokenize=True, add_generation_prompt=True):
+        toks = []
+        for m in messages:
+            toks.append(self._id(f"<{m['role']}>"))
+            toks += self._toks(m["content"])
+        toks.append(self._id("<assistant>"))
+        return toks
+
+
+def test_pad_between_locates_probe0_despite_space_prefix():
+    # Reproduces the real-tokenizer bug: in pad_between the probe follows filler
+    # in the same turn, so its first token is the space-prefixed variant. The
+    # located probe[0] must be that in-context first token, and the filler site
+    # must be found — not silently dropped or shifted to probe[1].
+    tok = SpaceAwareFakeTok()
+    c = ControlCondition(
+        "elephant", "think about elephant", "pad_between", 3, "The capital of France"
+    )
+    p = build_control_prompt(tok, c, " okay")
+    probe_site = [s for s in p.sites if s.segment == "probe"][0]
+    assert p.input_ids[probe_site.abs_pos] == tok._id(
+        " The"
+    )  # in-context first probe token
+    filler_sites = [s for s in p.sites if s.segment == "filler"]
+    assert len(filler_sites) == 1
+    assert filler_sites[0].dist_to_instruction < probe_site.dist_to_instruction
+
+
+def test_pad_before_probe0_correct_with_space_aware_tok():
+    # pad_before puts the probe alone at the user-turn start, so probe[0] is 'bare'
+    # and adjacency is constant across pads — must hold under the realistic stub too.
+    tok = SpaceAwareFakeTok()
+    c6 = ControlCondition(
+        "elephant", "think about elephant", "pad_before", 6, "The capital of France"
+    )
+    c11 = ControlCondition(
+        "elephant", "think about elephant", "pad_before", 11, "The capital of France"
+    )
+    p6 = build_control_prompt(tok, c6, " okay")
+    p11 = build_control_prompt(tok, c11, " okay")
+    s6 = [s for s in p6.sites if s.segment == "probe"][0]
+    s11 = [s for s in p11.sites if s.segment == "probe"][0]
+    assert p6.input_ids[s6.abs_pos] == tok._id("The")  # bare at turn start
+    assert s11.abs_pos > s6.abs_pos
+    assert s11.dist_to_instruction == s6.dist_to_instruction
+
+
 def test_pad_before_keeps_probe_adjacent_as_abs_pos_grows():
     tok = FakeTok()
     c0 = ControlCondition(

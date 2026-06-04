@@ -16,9 +16,13 @@ and its distance from the instruction (the PROXIMITY axis).
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 
-from experiments.prompts import _ids, locate_probe_span
+import nla_core as core
+from experiments import scoring
+from experiments.prompts import _ids
 
 
 @dataclass(frozen=True)
@@ -46,6 +50,27 @@ class TokenSite:
 class ControlPrompt:
     input_ids: list[int]
     sites: list[TokenSite]
+
+
+def _locate_span(full: list[int], tok, text: str) -> list[int]:
+    """Indices of `text`'s token span in `full`, trying the bare and the
+    space-prefixed tokenization. Real tokenizers give a word a different id at
+    the start of a turn vs. mid-text ('The'=785 standalone but ' The'=576 when
+    it follows other text in the same turn), so a single bare match silently
+    fails when the segment is not turn-initial. We require a unique exact match
+    on one of the two variants — no lossy trimmed-core fallback, which would
+    return a span shifted off the true first token."""
+    for variant in (text, " " + text):
+        ids = _ids(tok(variant))
+        n = len(ids)
+        if n == 0:
+            continue
+        matches = [i for i in range(len(full) - n + 1) if full[i : i + n] == ids]
+        if len(matches) == 1:
+            return list(range(matches[0], matches[0] + n))
+    raise ValueError(
+        f"could not uniquely locate {text!r} (tried bare and space-prefixed)"
+    )
 
 
 def build_control_prompt(
@@ -76,10 +101,10 @@ def build_control_prompt(
         tok.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)
     )
 
-    probe_span = locate_probe_span(full, _ids(tok(cond.probe)))
+    probe_span = _locate_span(full, tok, cond.probe)
     instr_end = None
     if cond.instruction is not None:
-        instr_end = max(locate_probe_span(full, _ids(tok(cond.instruction))))
+        instr_end = max(_locate_span(full, tok, cond.instruction))
 
     def dist(abs_pos):
         return (abs_pos - instr_end) if instr_end is not None else None
@@ -88,24 +113,19 @@ def build_control_prompt(
     sites = [TokenSite(p0, dist(p0), "probe", 0)]
 
     if cond.arm == "pad_between" and cond.pad > 0:
-        filler_ids = _ids(tok(filler_token))
-        if len(filler_ids) != 1:
-            raise ValueError("pad_between requires a single-token filler")
-        fid = filler_ids[0]
-        i, run = p0 - 1, 0
-        while i >= 0 and full[i] == fid:
-            run += 1
-            i -= 1
-        # The filler run must be exactly `pad` tokens. A shorter run means the
-        # in-context filler tokenized to a different id than tok(filler_token)
-        # alone (BPE drift) — fail loudly rather than silently emit probe-only
-        # pad_between data that would corrupt the proximity curve.
-        if run != cond.pad:
+        # The filler is exactly `pad` tokens immediately before probe[0] (the pad
+        # is space-joined single words, one token each). Derive the first-filler
+        # site structurally rather than by id-scan — robust to the in-context id
+        # drift that the bare/space variants cause. Verify the count: a multi-
+        # token filler (len(pad_str ids) != pad) means the filler word isn't one
+        # token, which we refuse loudly rather than mislocate.
+        pad_ids = _ids(tok(pad_str))
+        if len(pad_ids) != cond.pad:
             raise ValueError(
-                f"pad_between filler run = {run}, expected pad = {cond.pad} "
-                f"(filler token id drifted in context; pick a different filler)"
+                f"pad_between filler {filler_token!r} is not one token each: "
+                f"{len(pad_ids)} tokens for pad={cond.pad}; pick a single-token filler"
             )
-        ff = p0 - run
+        ff = p0 - cond.pad
         sites.append(TokenSite(ff, dist(ff), "filler", 0))
 
     return ControlPrompt(full, sites)
