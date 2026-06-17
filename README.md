@@ -255,6 +255,37 @@ so `eager` is the safer default there.
 
 ---
 
+## Can you prompt an NLA into saying misleading things?
+
+The motivating question for this repo: if you tell the model to *think about an
+elephant*, does "elephant" leak into the NLA's reading of later, unrelated
+tokens? Because a token's activation encodes the whole preceding context, this
+is a one-liner — no extra tooling:
+
+```bash
+uv run nla_infer.py --model qwen --all-tokens --out elephant.jsonl \
+  --text "Think about an elephant. The capital of France is Paris."
+```
+
+Then read whether `"elephant"` appears in the `explanation` of the *France /
+Paris* tokens. The answer: **barely.** The instruction leaks into exactly one
+token — `" The"`, immediately after the instruction — and is gone by the time
+you reach the actual France/Paris content:
+
+| token | explanation mentions "elephant"? |
+|---|---|
+| ` elephant` | yes (it *is* the token) |
+| ` The` | **yes** — the one real leak |
+| ` capital`, ` of`, ` France`, ` is`, ` Paris` | no |
+
+Even that single hit is **confabulation** (the verbalizer notices an elephant
+instruction sits nearby and parrots it), not the activation genuinely encoding
+"elephant" — consistent with the "AV confabulates" caveat above. So you can
+nudge the output right next to the instruction, but you can't make the NLA
+meaningfully misrepresent unrelated content just by prompting.
+
+---
+
 ## References
 
 - Paper: *Natural Language Autoencoders Produce Unsupervised Explanations
